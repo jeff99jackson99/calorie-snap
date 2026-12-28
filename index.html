@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#142019" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Calories" />
+    <meta name="description" content="Snap a meal photo, estimate calories, and keep a 7-day total." />
+    <title>Calorie Snap</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/icon-180.png" />
+    <link rel="icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="topbar__brand">
+          <p class="topbar__eyebrow">Last 7 days</p>
+          <h1 class="topbar__title">Calorie Snap</h1>
+        </div>
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Open settings">
+          <span aria-hidden="true">⚙</span>
+        </button>
+      </header>
+
+      <main class="main">
+        <section class="hero" aria-labelledby="todayHeading">
+          <p class="hero__label" id="todayHeading">Today</p>
+          <p class="hero__total"><span id="todayTotal">0</span> <span class="hero__unit">cal</span></p>
+          <p class="hero__meta"><span id="todayMeals">0 meals</span> · week <span id="weekTotal">0</span> cal</p>
+        </section>
+
+        <section class="week" aria-labelledby="weekHeading">
+          <div class="section-head">
+            <h2 id="weekHeading">This week</h2>
+            <p class="section-head__note">Older than 7 days is erased</p>
+          </div>
+          <ol class="week__days" id="weekDays"></ol>
+        </section>
+
+        <section class="log" aria-labelledby="logHeading">
+          <div class="section-head">
+            <h2 id="logHeading">Meals</h2>
+            <button class="text-btn" id="manualBtn" type="button">Add manually</button>
+          </div>
+          <div id="mealList" class="meal-list"></div>
+          <p class="empty" id="emptyState">No meals yet. Snap a plate to start today’s total.</p>
+        </section>
+      </main>
+
+      <div class="dock">
+        <button class="snap-btn" id="snapBtn" type="button">
+          <span class="snap-btn__icon" aria-hidden="true">📷</span>
+          Snap meal
+        </button>
+      </div>
+    </div>
+
+    <input class="visually-hidden" id="cameraInput" type="file" accept="image/*" capture="environment" />
+    <input class="visually-hidden" id="libraryInput" type="file" accept="image/*" />
+
+    <div class="sheet" id="captureSheet" hidden>
+      <div class="sheet__panel" role="dialog" aria-modal="true" aria-labelledby="captureTitle">
+        <h2 id="captureTitle">Log a meal</h2>
+        <p class="sheet__copy">Take a photo of the plate, or pick one from your library.</p>
+        <button class="btn btn--primary" id="takePhotoBtn" type="button">Take photo</button>
+        <button class="btn" id="choosePhotoBtn" type="button">Choose from library</button>
+        <button class="btn btn--ghost" id="closeCaptureBtn" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <div class="sheet" id="reviewSheet" hidden>
+      <div class="sheet__panel sheet__panel--tall" role="dialog" aria-modal="true" aria-labelledby="reviewTitle">
+        <h2 id="reviewTitle">Meal estimate</h2>
+        <p class="sheet__copy" id="reviewStatus">Looking at your plate…</p>
+        <img class="preview" id="previewImage" alt="Meal photo preview" hidden />
+        <form id="reviewForm" class="form" hidden>
+          <label class="field">
+            <span>Meal name</span>
+            <input id="mealNameInput" name="name" type="text" maxlength="80" required />
+          </label>
+          <label class="field">
+            <span>Total calories</span>
+            <input id="mealCaloriesInput" name="calories" type="number" min="0" max="8000" step="1" inputmode="numeric" required />
+          </label>
+          <div class="items" id="itemList"></div>
+          <p class="hint" id="confidenceHint"></p>
+          <div class="form__actions">
+            <button class="btn btn--primary" type="submit">Save meal</button>
+            <button class="btn btn--ghost" id="discardBtn" type="button">Discard</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="sheet" id="settingsSheet" hidden>
+      <div class="sheet__panel sheet__panel--tall" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <h2 id="settingsTitle">Settings</h2>
+        <p class="sheet__copy">
+          Photo estimates use Google Gemini’s free API. Your key stays on this phone and is never saved to GitHub.
+        </p>
+        <form id="settingsForm" class="form">
+          <label class="field">
+            <span>Gemini API key</span>
+            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from AI Studio" />
+          </label>
+          <p class="hint">
+            Get a free key at
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>.
+            Sign in with Google, create a key, then paste it here.
+          </p>
+          <div class="form__actions">
+            <button class="btn btn--primary" type="submit">Save key</button>
+            <button class="btn" id="testKeyBtn" type="button">Test key</button>
+          </div>
+        </form>
+        <div class="settings-block">
+          <h3>Home screen</h3>
+          <p class="hint">On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Keep Open as Web App on.</p>
+        </div>
+        <div class="settings-block">
+          <h3>Storage</h3>
+          <p class="hint">Meals stay on this device for 7 days, then they are deleted automatically.</p>
+          <button class="btn btn--danger" id="clearDataBtn" type="button">Erase all meals now</button>
+        </div>
+        <button class="btn btn--ghost" id="closeSettingsBtn" type="button">Close</button>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" hidden role="status"></div>
+    <script src="app.js"></script>
+  </body>
+</html>
