@@ -1,4 +1,4 @@
-const CACHE = "calorie-snap-v1";
+const CACHE = "calorie-snap-v3";
 const ASSETS = [
   "./",
   "./index.html",

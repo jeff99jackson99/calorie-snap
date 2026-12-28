@@ -1,9 +1,31 @@
 const STORAGE_MEALS = "calorie-snap-meals";
 const STORAGE_KEY = "calorie-snap-gemini-key";
+const STORAGE_AUTH = "calorie-snap-auth";
+const STORAGE_VAULT = "calorie-snap-vault";
+const STORAGE_REMEMBER = "calorie-snap-remember";
+const STORAGE_USERS = "calorie-snap-users";
+const STORAGE_SESSION = "calorie-snap-session";
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"];
+const PIN_PATTERN = /^\d{4,8}$/;
 
 const els = {
+  lockScreen: document.getElementById("lockScreen"),
+  lockTitle: document.getElementById("lockTitle"),
+  lockCopy: document.getElementById("lockCopy"),
+  lockForm: document.getElementById("lockForm"),
+  nameField: document.getElementById("nameField"),
+  nameInput: document.getElementById("nameInput"),
+  pinLabel: document.getElementById("pinLabel"),
+  pinInput: document.getElementById("pinInput"),
+  confirmField: document.getElementById("confirmField"),
+  pinConfirmInput: document.getElementById("pinConfirmInput"),
+  lockError: document.getElementById("lockError"),
+  lockSubmit: document.getElementById("lockSubmit"),
+  userPick: document.getElementById("userPick"),
+  backToUsersBtn: document.getElementById("backToUsersBtn"),
+  appRoot: document.getElementById("appRoot"),
+  userEyebrow: document.getElementById("userEyebrow"),
   todayTotal: document.getElementById("todayTotal"),
   todayMeals: document.getElementById("todayMeals"),
   weekTotal: document.getElementById("weekTotal"),
@@ -33,6 +55,16 @@ const els = {
   apiKeyInput: document.getElementById("apiKeyInput"),
   testKeyBtn: document.getElementById("testKeyBtn"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
+  currentUserHint: document.getElementById("currentUserHint"),
+  addUserForm: document.getElementById("addUserForm"),
+  newUserNameInput: document.getElementById("newUserNameInput"),
+  newUserPinInput: document.getElementById("newUserPinInput"),
+  settingsUserList: document.getElementById("settingsUserList"),
+  changePinForm: document.getElementById("changePinForm"),
+  newPinInput: document.getElementById("newPinInput"),
+  switchUserBtn: document.getElementById("switchUserBtn"),
+  lockAppBtn: document.getElementById("lockAppBtn"),
+  removeUserBtn: document.getElementById("removeUserBtn"),
   clearDataBtn: document.getElementById("clearDataBtn"),
   toast: document.getElementById("toast"),
 };
@@ -40,6 +72,11 @@ const els = {
 const state = {
   meals: [],
   draft: null,
+  apiKey: "",
+  vaultKey: null,
+  unlocked: false,
+  userId: null,
+  selectedUserId: null,
 };
 
 function uid() {
@@ -73,17 +110,119 @@ function toast(message) {
   }, 2800);
 }
 
-function loadMeals() {
+function bytesToB64(bytes) {
+  let binary = "";
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary);
+}
+
+function b64ToBytes(value) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function readJson(key, fallback) {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_MEALS) || "[]");
-    return Array.isArray(raw) ? raw : [];
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-function saveMeals(meals) {
-  localStorage.setItem(STORAGE_MEALS, JSON.stringify(meals));
+function vaultKeyFor(userId) {
+  return `calorie-snap-vault-${userId}`;
+}
+
+function readUsers() {
+  const users = readJson(STORAGE_USERS, []);
+  return Array.isArray(users) ? users : [];
+}
+
+function saveUsers(users) {
+  localStorage.setItem(STORAGE_USERS, JSON.stringify(users));
+}
+
+function currentUser() {
+  return readUsers().find((user) => user.id === state.userId) || null;
+}
+
+function cleanName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ").slice(0, 24);
+}
+
+async function derivePinKey(pin, salt) {
+  const base = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(pin),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+async function encryptBytes(key, bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, bytes);
+  return { iv: bytesToB64(iv), data: bytesToB64(new Uint8Array(cipher)) };
+}
+
+async function decryptBytes(key, payload) {
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: b64ToBytes(payload.iv) },
+    key,
+    b64ToBytes(payload.data)
+  );
+  return new Uint8Array(plain);
+}
+
+async function encryptJson(key, value) {
+  return encryptBytes(key, new TextEncoder().encode(JSON.stringify(value)));
+}
+
+async function decryptJson(key, payload) {
+  const bytes = await decryptBytes(key, payload);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function createVaultKey() {
+  return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+}
+
+async function exportVaultKey(key) {
+  return bytesToB64(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
+}
+
+async function importVaultKey(rawB64) {
+  return crypto.subtle.importKey("raw", b64ToBytes(rawB64), "AES-GCM", true, ["encrypt", "decrypt"]);
+}
+
+function legacyMeals() {
+  const raw = readJson(STORAGE_MEALS, []);
+  return Array.isArray(raw) ? raw : [];
+}
+
+function legacyApiKey() {
+  return (localStorage.getItem(STORAGE_KEY) || "").trim();
+}
+
+function clearLegacyStorage() {
+  localStorage.removeItem(STORAGE_MEALS);
+  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(STORAGE_AUTH);
+  localStorage.removeItem(STORAGE_VAULT);
+  localStorage.removeItem(STORAGE_REMEMBER);
 }
 
 function pruneMeals(meals) {
@@ -91,15 +230,98 @@ function pruneMeals(meals) {
   return meals.filter((meal) => new Date(meal.createdAt).getTime() >= cutoff);
 }
 
-function persist() {
+function migrateLegacyAuth() {
+  if (readUsers().length) return;
+  const auth = readJson(STORAGE_AUTH, null);
+  const vault = localStorage.getItem(STORAGE_VAULT);
+  if (!auth || !vault) return;
+  const id = "user-legacy";
+  saveUsers([
+    {
+      id,
+      name: "Me",
+      salt: auth.salt,
+      wrappedKey: auth.wrappedKey,
+      verifier: auth.verifier,
+    },
+  ]);
+  localStorage.setItem(vaultKeyFor(id), vault);
+  const remembered = localStorage.getItem(STORAGE_REMEMBER);
+  if (remembered) {
+    localStorage.setItem(STORAGE_SESSION, JSON.stringify({ userId: id, key: remembered }));
+  }
+  clearLegacyStorage();
+}
+
+async function saveVault() {
+  if (!state.vaultKey || !state.userId) return;
   state.meals = pruneMeals(state.meals).sort(
     (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
   );
-  saveMeals(state.meals);
+  const payload = await encryptJson(state.vaultKey, {
+    meals: state.meals,
+    apiKey: state.apiKey,
+  });
+  localStorage.setItem(vaultKeyFor(state.userId), JSON.stringify(payload));
+}
+
+async function loadVault() {
+  const payload = readJson(vaultKeyFor(state.userId), null);
+  if (!payload || !state.vaultKey) {
+    state.meals = [];
+    state.apiKey = "";
+    return;
+  }
+  const vault = await decryptJson(state.vaultKey, payload);
+  state.meals = Array.isArray(vault.meals) ? vault.meals : [];
+  state.apiKey = String(vault.apiKey || "").trim();
+}
+
+async function makeUserRecord(name, pin, vaultKey) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const pinKey = await derivePinKey(pin, salt);
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", vaultKey));
+  return {
+    id: uid(),
+    name,
+    salt: bytesToB64(salt),
+    wrappedKey: await encryptBytes(pinKey, raw),
+    verifier: await encryptJson(vaultKey, { ok: true }),
+  };
+}
+
+async function unwrapUserKey(user, pin) {
+  const pinKey = await derivePinKey(pin, b64ToBytes(user.salt));
+  const raw = await decryptBytes(pinKey, user.wrappedKey);
+  const vaultKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", true, ["encrypt", "decrypt"]);
+  const verifier = await decryptJson(vaultKey, user.verifier);
+  if (!verifier?.ok) throw new Error("PIN check failed.");
+  return vaultKey;
+}
+
+async function pinInUse(pin, exceptUserId = null) {
+  for (const user of readUsers()) {
+    if (user.id === exceptUserId) continue;
+    try {
+      await unwrapUserKey(user, pin);
+      return true;
+    } catch {
+      // Different PIN.
+    }
+  }
+  return false;
+}
+
+function rememberSession(userId, rawB64) {
+  localStorage.setItem(STORAGE_SESSION, JSON.stringify({ userId, key: rawB64 }));
+}
+
+function forgetSession() {
+  localStorage.removeItem(STORAGE_SESSION);
 }
 
 function getApiKey() {
-  return (localStorage.getItem(STORAGE_KEY) || "").trim();
+  return state.apiKey.trim();
 }
 
 function caloriesOn(day, meals = state.meals) {
@@ -108,8 +330,36 @@ function caloriesOn(day, meals = state.meals) {
     .reduce((sum, meal) => sum + Number(meal.calories || 0), 0);
 }
 
-function render() {
-  persist();
+async function persist() {
+  await saveVault();
+}
+
+function renderUserLists() {
+  const users = readUsers();
+  els.userPick.innerHTML = users
+    .map(
+      (user) =>
+        `<button class="user-pick__btn" type="button" data-user="${escapeHtml(user.id)}">${escapeHtml(user.name)}</button>`
+    )
+    .join("");
+  els.settingsUserList.innerHTML = users
+    .map((user) => {
+      const current = user.id === state.userId ? " · you" : "";
+      return `<div class="user-list__item"><span>${escapeHtml(user.name)}${current}</span></div>`;
+    })
+    .join("");
+  const user = currentUser();
+  els.currentUserHint.textContent = user
+    ? `Signed in as ${user.name}. Each person keeps a separate meal log.`
+    : "Each person keeps a separate meal log.";
+  els.removeUserBtn.hidden = users.length < 2;
+}
+
+async function render() {
+  if (!state.unlocked) return;
+  await persist();
+  const user = currentUser();
+  els.userEyebrow.textContent = user ? `${user.name} · last 7 days` : "Last 7 days";
   const today = new Date();
   const todayMeals = state.meals.filter((meal) => sameDay(meal.createdAt, today));
   const todayCals = todayMeals.reduce((sum, meal) => sum + Number(meal.calories || 0), 0);
@@ -156,6 +406,7 @@ function render() {
       </article>`;
     })
     .join("");
+  renderUserLists();
 }
 
 function escapeHtml(value) {
@@ -172,6 +423,111 @@ function openSheet(sheet) {
 
 function closeSheet(sheet) {
   sheet.hidden = true;
+}
+
+function showLockError(message) {
+  els.lockError.hidden = !message;
+  els.lockError.textContent = message || "";
+}
+
+function setLockMode(mode) {
+  const creating = mode === "create";
+  const picking = mode === "pick";
+  const unlocking = mode === "unlock";
+  els.lockTitle.textContent = creating
+    ? "Create your profile"
+    : picking
+      ? "Who is logging?"
+      : `Hi ${readUsers().find((user) => user.id === state.selectedUserId)?.name || "there"}`;
+  els.lockCopy.textContent = creating
+    ? "Add your name and a 4 to 8 digit PIN. Each person gets a private meal log on this phone."
+    : picking
+      ? "Choose a person, then enter their PIN."
+      : "Enter this person’s PIN to open their meal log.";
+  els.userPick.hidden = !picking;
+  els.lockForm.hidden = picking;
+  els.nameField.hidden = !creating;
+  els.nameInput.required = creating;
+  els.confirmField.hidden = !creating;
+  els.pinConfirmInput.required = creating;
+  els.pinInput.required = !picking;
+  els.pinInput.autocomplete = creating ? "new-password" : "current-password";
+  els.lockSubmit.textContent = creating ? "Save profile and continue" : "Unlock";
+  els.backToUsersBtn.hidden = !unlocking || readUsers().length < 2;
+  els.lockForm.dataset.mode = mode;
+  showLockError("");
+  els.nameInput.value = "";
+  els.pinInput.value = "";
+  els.pinConfirmInput.value = "";
+  if (picking) renderUserLists();
+}
+
+function showLock(mode) {
+  state.unlocked = false;
+  state.vaultKey = null;
+  state.meals = [];
+  state.apiKey = "";
+  state.userId = null;
+  if (mode !== "unlock") state.selectedUserId = null;
+  els.appRoot.hidden = true;
+  els.lockScreen.hidden = false;
+  closeSheet(els.settingsSheet);
+  closeSheet(els.captureSheet);
+  closeSheet(els.reviewSheet);
+  setLockMode(mode);
+  if (mode !== "pick") els.pinInput.focus();
+}
+
+async function enterApp() {
+  state.unlocked = true;
+  els.lockScreen.hidden = true;
+  els.appRoot.hidden = false;
+  await loadVault();
+  await render();
+  if (!getApiKey()) toast("Add a free Gemini key in Settings to estimate photos");
+}
+
+async function setupFirstUser(name, pin) {
+  const vaultKey = await createVaultKey();
+  const user = await makeUserRecord(name, pin, vaultKey);
+  saveUsers([user]);
+  state.userId = user.id;
+  state.vaultKey = vaultKey;
+  state.meals = pruneMeals(legacyMeals());
+  state.apiKey = legacyApiKey();
+  await saveVault();
+  clearLegacyStorage();
+  rememberSession(user.id, await exportVaultKey(vaultKey));
+  await enterApp();
+}
+
+async function unlockSelectedUser(pin) {
+  const user = readUsers().find((entry) => entry.id === state.selectedUserId);
+  if (!user) throw new Error("Choose a person first.");
+  const vaultKey = await unwrapUserKey(user, pin);
+  state.userId = user.id;
+  state.vaultKey = vaultKey;
+  rememberSession(user.id, await exportVaultKey(vaultKey));
+  await enterApp();
+}
+
+async function unlockRemembered() {
+  migrateLegacyAuth();
+  const session = readJson(STORAGE_SESSION, null);
+  if (!session?.userId || !session?.key) return false;
+  const user = readUsers().find((entry) => entry.id === session.userId);
+  if (!user) return false;
+  try {
+    state.vaultKey = await importVaultKey(session.key);
+    const verifier = await decryptJson(state.vaultKey, user.verifier);
+    if (!verifier?.ok) throw new Error("Remembered unlock failed.");
+    state.userId = user.id;
+    await enterApp();
+    return true;
+  } catch {
+    forgetSession();
+    return false;
+  }
 }
 
 function fileToImage(file) {
@@ -381,6 +737,51 @@ function resetReview() {
   closeSheet(els.reviewSheet);
 }
 
+els.userPick.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-user]");
+  if (!button) return;
+  state.selectedUserId = button.getAttribute("data-user");
+  setLockMode("unlock");
+  els.pinInput.focus();
+});
+
+els.backToUsersBtn.addEventListener("click", () => {
+  state.selectedUserId = null;
+  setLockMode("pick");
+});
+
+els.lockForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const pin = els.pinInput.value.trim();
+  if (!PIN_PATTERN.test(pin)) {
+    showLockError("Use 4 to 8 digits.");
+    return;
+  }
+
+  els.lockSubmit.disabled = true;
+  try {
+    if (els.lockForm.dataset.mode === "create") {
+      const name = cleanName(els.nameInput.value);
+      if (!name) {
+        showLockError("Enter a name.");
+        return;
+      }
+      if (pin !== els.pinConfirmInput.value.trim()) {
+        showLockError("Those PINs do not match.");
+        return;
+      }
+      await setupFirstUser(name, pin);
+      toast("Profile saved. This phone will stay unlocked.");
+    } else {
+      await unlockSelectedUser(pin);
+    }
+  } catch (error) {
+    showLockError(error.message === "Choose a person first." ? error.message : "That PIN did not work.");
+  } finally {
+    els.lockSubmit.disabled = false;
+  }
+});
+
 els.snapBtn.addEventListener("click", () => openSheet(els.captureSheet));
 els.closeCaptureBtn.addEventListener("click", () => closeSheet(els.captureSheet));
 els.takePhotoBtn.addEventListener("click", () => els.cameraInput.click());
@@ -409,7 +810,7 @@ els.manualBtn.addEventListener("click", () => {
 
 els.discardBtn.addEventListener("click", resetReview);
 
-els.reviewForm.addEventListener("submit", (event) => {
+els.reviewForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = els.mealNameInput.value.trim() || "Meal";
   const calories = Math.max(0, Math.round(Number(els.mealCaloriesInput.value) || 0));
@@ -422,34 +823,35 @@ els.reviewForm.addEventListener("submit", (event) => {
     thumb: state.draft?.thumb || "",
     source: state.draft?.source || "manual",
   });
-  persist();
   resetReview();
-  render();
+  await render();
   toast("Meal saved");
 });
 
-els.mealList.addEventListener("click", (event) => {
+els.mealList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-delete]");
   if (!button) return;
   const id = button.getAttribute("data-delete");
   state.meals = state.meals.filter((meal) => meal.id !== id);
-  persist();
-  render();
+  await render();
   toast("Meal deleted");
 });
 
 els.settingsBtn.addEventListener("click", () => {
   els.apiKeyInput.value = getApiKey();
+  els.newPinInput.value = "";
+  els.newUserNameInput.value = "";
+  els.newUserPinInput.value = "";
+  renderUserLists();
   openSheet(els.settingsSheet);
 });
 els.closeSettingsBtn.addEventListener("click", () => closeSheet(els.settingsSheet));
 
-els.settingsForm.addEventListener("submit", (event) => {
+els.settingsForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const key = els.apiKeyInput.value.trim();
-  if (key) localStorage.setItem(STORAGE_KEY, key);
-  else localStorage.removeItem(STORAGE_KEY);
-  toast(key ? "API key saved on this phone" : "API key removed");
+  state.apiKey = els.apiKeyInput.value.trim();
+  await persist();
+  toast(state.apiKey ? "API key saved for this person" : "API key removed");
 });
 
 els.testKeyBtn.addEventListener("click", async () => {
@@ -475,7 +877,8 @@ els.testKeyBtn.addEventListener("click", async () => {
     );
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload?.error?.message || "Key test failed");
-    localStorage.setItem(STORAGE_KEY, key);
+    state.apiKey = key;
+    await persist();
     toast("Gemini key works");
   } catch (error) {
     toast(error.message || "Could not test that key");
@@ -484,16 +887,116 @@ els.testKeyBtn.addEventListener("click", async () => {
   }
 });
 
-els.clearDataBtn.addEventListener("click", () => {
-  if (!confirm("Erase every saved meal on this phone?")) return;
+els.addUserForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = cleanName(els.newUserNameInput.value);
+  const pin = els.newUserPinInput.value.trim();
+  if (!name) {
+    toast("Enter a name for this person");
+    return;
+  }
+  if (!PIN_PATTERN.test(pin)) {
+    toast("Use 4 to 8 digits for their PIN");
+    return;
+  }
+  if (readUsers().some((user) => user.name.toLowerCase() === name.toLowerCase())) {
+    toast("That name is already used");
+    return;
+  }
+  if (await pinInUse(pin)) {
+    toast("Choose a different PIN for this person");
+    return;
+  }
+
+  const vaultKey = await createVaultKey();
+  const user = await makeUserRecord(name, pin, vaultKey);
+  const users = readUsers();
+  users.push(user);
+  saveUsers(users);
+
+  const previousUserId = state.userId;
+  const previousVaultKey = state.vaultKey;
+  const previousMeals = state.meals;
+  const previousApiKey = state.apiKey;
+  state.userId = user.id;
+  state.vaultKey = vaultKey;
   state.meals = [];
-  persist();
-  render();
-  toast("All meals erased");
+  state.apiKey = previousApiKey;
+  await saveVault();
+  state.userId = previousUserId;
+  state.vaultKey = previousVaultKey;
+  state.meals = previousMeals;
+  state.apiKey = previousApiKey;
+
+  els.newUserNameInput.value = "";
+  els.newUserPinInput.value = "";
+  renderUserLists();
+  toast(`${name} can now unlock with their PIN`);
+});
+
+els.changePinForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const pin = els.newPinInput.value.trim();
+  if (!PIN_PATTERN.test(pin)) {
+    toast("Use 4 to 8 digits for the new PIN");
+    return;
+  }
+  if (await pinInUse(pin, state.userId)) {
+    toast("That PIN is already used by someone else");
+    return;
+  }
+  const users = readUsers();
+  const index = users.findIndex((user) => user.id === state.userId);
+  if (index < 0) return;
+  const updated = await makeUserRecord(users[index].name, pin, state.vaultKey);
+  users[index] = { ...updated, id: users[index].id };
+  saveUsers(users);
+  rememberSession(state.userId, await exportVaultKey(state.vaultKey));
+  els.newPinInput.value = "";
+  toast("PIN updated");
+});
+
+els.switchUserBtn.addEventListener("click", () => {
+  forgetSession();
+  showLock(readUsers().length > 1 ? "pick" : "unlock");
+  if (readUsers().length === 1) {
+    state.selectedUserId = readUsers()[0].id;
+    setLockMode("unlock");
+  }
+});
+
+els.lockAppBtn.addEventListener("click", () => {
+  forgetSession();
+  showLock(readUsers().length > 1 ? "pick" : "unlock");
+  if (readUsers().length === 1) {
+    state.selectedUserId = readUsers()[0].id;
+    setLockMode("unlock");
+  }
+  toast("App locked");
+});
+
+els.removeUserBtn.addEventListener("click", async () => {
+  const users = readUsers();
+  if (users.length < 2) return;
+  const user = currentUser();
+  if (!user || !confirm(`Remove ${user.name} and their meal log from this phone?`)) return;
+  localStorage.removeItem(vaultKeyFor(user.id));
+  saveUsers(users.filter((entry) => entry.id !== user.id));
+  forgetSession();
+  showLock("pick");
+  toast("Person removed");
+});
+
+els.clearDataBtn.addEventListener("click", async () => {
+  if (!confirm("Erase every saved meal for this person?")) return;
+  state.meals = [];
+  await persist();
+  await render();
+  toast("Meals erased");
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") render();
+  if (document.visibilityState === "visible" && state.unlocked) render();
 });
 
 if ("serviceWorker" in navigator) {
@@ -502,10 +1005,20 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-state.meals = pruneMeals(loadMeals());
-persist();
-render();
-
-if (!getApiKey()) {
-  toast("Add a free Gemini key in Settings to estimate photos");
+async function boot() {
+  migrateLegacyAuth();
+  if (await unlockRemembered()) return;
+  const users = readUsers();
+  if (!users.length) {
+    showLock("create");
+    return;
+  }
+  if (users.length === 1) {
+    state.selectedUserId = users[0].id;
+    showLock("unlock");
+    return;
+  }
+  showLock("pick");
 }
+
+boot();

@@ -15,10 +15,36 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="app">
+    <div class="lock" id="lockScreen">
+      <div class="lock__panel">
+        <p class="topbar__eyebrow">Private</p>
+        <h1 class="lock__title" id="lockTitle">Create your profile</h1>
+        <p class="sheet__copy" id="lockCopy">Add your name and a 4 to 8 digit PIN. Each person gets a private meal log on this phone.</p>
+        <div class="user-pick" id="userPick" hidden></div>
+        <form id="lockForm" class="form">
+          <label class="field" id="nameField">
+            <span>Name</span>
+            <input id="nameInput" name="name" type="text" maxlength="24" autocomplete="nickname" />
+          </label>
+          <label class="field">
+            <span id="pinLabel">PIN</span>
+            <input id="pinInput" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="new-password" required />
+          </label>
+          <label class="field" id="confirmField">
+            <span>Confirm PIN</span>
+            <input id="pinConfirmInput" name="confirm" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="new-password" />
+          </label>
+          <p class="hint lock__error" id="lockError" hidden></p>
+          <button class="btn btn--primary" id="lockSubmit" type="submit">Save profile and continue</button>
+          <button class="btn btn--ghost" id="backToUsersBtn" type="button" hidden>Back to people</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="app" id="appRoot" hidden>
       <header class="topbar">
         <div class="topbar__brand">
-          <p class="topbar__eyebrow">Last 7 days</p>
+          <p class="topbar__eyebrow" id="userEyebrow">Last 7 days</p>
           <h1 class="topbar__title">Calorie Snap</h1>
         </div>
         <button class="icon-btn" id="settingsBtn" type="button" aria-label="Open settings">
@@ -120,6 +146,36 @@
         <div class="settings-block">
           <h3>Home screen</h3>
           <p class="hint">On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Keep Open as Web App on.</p>
+        </div>
+        <div class="settings-block">
+          <h3>Family</h3>
+          <p class="hint" id="currentUserHint">Signed in on this phone.</p>
+          <form id="addUserForm" class="form">
+            <label class="field">
+              <span>Family member name</span>
+              <input id="newUserNameInput" type="text" maxlength="24" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Their PIN</span>
+              <input id="newUserPinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="new-password" />
+            </label>
+            <button class="btn" type="submit">Add person</button>
+          </form>
+          <div class="user-list" id="settingsUserList"></div>
+        </div>
+        <div class="settings-block">
+          <h3>Privacy</h3>
+          <p class="hint">This phone stays unlocked for the current person. Switch or lock before someone else uses it.</p>
+          <form id="changePinForm" class="form">
+            <label class="field">
+              <span>New PIN</span>
+              <input id="newPinInput" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="8" autocomplete="new-password" />
+            </label>
+            <button class="btn" type="submit">Change PIN</button>
+          </form>
+          <button class="btn" id="switchUserBtn" type="button">Switch person</button>
+          <button class="btn" id="lockAppBtn" type="button">Lock app</button>
+          <button class="btn btn--danger" id="removeUserBtn" type="button">Remove this person</button>
         </div>
         <div class="settings-block">
           <h3>Storage</h3>

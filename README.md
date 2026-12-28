@@ -10,10 +10,12 @@ Live app: https://jeff99jackson99.github.io/calorie-snap/
 
 1. Open the GitHub Pages link in Safari.
 2. Tap Share → Add to Home Screen.
-3. Open Settings in the app and paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
-4. Tap **Snap meal**, take a photo, check the estimate, and save.
+3. Create your name and a 4 to 8 digit PIN. You only need to enter it once on that phone.
+4. Open Settings in the app and paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+5. To add family, open Settings, enter their name and PIN, then tap **Add person**.
+6. Tap **Snap meal**, take a photo, check the estimate, and save.
 
-The Gemini key is stored only in the browser on that device. It is not committed to this repository.
+Each person has a private meal log. The Gemini key and meal logs stay encrypted in the browser on that device. They are not committed to this repository. Use **Switch person** or **Lock app** in Settings before someone else uses the phone.
 
 ## Local preview
 

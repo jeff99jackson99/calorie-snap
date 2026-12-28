@@ -114,6 +114,58 @@
 }
 
 @layer components {
+  .lock {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: calc(var(--safe-top) + var(--space-4)) var(--space-4) calc(var(--safe-bottom) + var(--space-4));
+  }
+
+  .lock__panel {
+    width: min(24rem, 100%);
+    background: var(--color-bg-elev);
+    border-radius: var(--radius-lg);
+    padding: var(--space-5);
+    box-shadow: var(--shadow);
+    display: grid;
+    gap: var(--space-3);
+  }
+
+  .lock__title {
+    font-size: clamp(1.7rem, 6vw, 2.1rem);
+    letter-spacing: -0.03em;
+  }
+
+  .lock__error {
+    color: var(--color-danger);
+  }
+
+  .user-pick,
+  .user-list {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .user-pick__btn,
+  .user-list__item {
+    width: 100%;
+    min-height: 2.75rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--color-bar);
+    color: var(--color-fg);
+    text-align: start;
+    padding-inline: var(--space-3);
+    cursor: pointer;
+  }
+
+  .user-list__item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: default;
+  }
+
   .app {
     min-height: 100dvh;
     max-width: 32rem;
