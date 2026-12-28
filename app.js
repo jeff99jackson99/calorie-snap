@@ -7,7 +7,7 @@ const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
 const STORAGE_SYNC = "calorie-snap-sync";
 const STORAGE_SYNC_META = "calorie-snap-sync-meta";
-const APP_VERSION = "6";
+const APP_VERSION = "7";
 const TARGET_MIN = 1500;
 const TARGET_MAX = 2500;
 const TARGET_DEFAULT = 1500;
@@ -1389,9 +1389,13 @@ document.addEventListener("visibilitychange", () => {
   if (state.unlocked) render();
 });
 
+window.addEventListener("pageshow", () => {
+  refreshAppIfNeeded();
+});
+
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js?v=6", { updateViaCache: "none" }).then((registration) => {
+    navigator.serviceWorker.register("./sw.js?v=7", { updateViaCache: "none" }).then((registration) => {
       registration.update().catch(() => {});
     }).catch(() => {});
   });
