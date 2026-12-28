@@ -464,6 +464,7 @@
     font-weight: 700;
   }
 
+  .share-link,
   .field input {
     width: 100%;
     min-height: 2.75rem;

@@ -15,7 +15,9 @@ Live app: https://jeff99jackson99.github.io/calorie-snap/
 5. To add family, open Settings, enter their name and PIN, then tap **Add person**.
 6. Tap **Snap meal**, take a photo, check the estimate, and save.
 
-Each person has a private meal log. The Gemini key and meal logs stay encrypted in the browser on that device. They are not committed to this repository. Use **Switch person** or **Lock app** in Settings before someone else uses the phone.
+Each person has a private meal log. The Gemini key and meal logs stay encrypted. They are not committed to this repository. Use **Switch person** or **Lock app** in Settings before someone else uses the device.
+
+To use the same log on a computer, phone, or another browser, open Settings, copy the share link, and open that link on the other device. After the first sync, the normal app URL keeps refreshing the shared log.
 
 ## Local preview
 

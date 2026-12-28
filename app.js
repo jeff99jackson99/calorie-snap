@@ -5,6 +5,10 @@ const STORAGE_VAULT = "calorie-snap-vault";
 const STORAGE_REMEMBER = "calorie-snap-remember";
 const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
+const STORAGE_SYNC = "calorie-snap-sync";
+const STORAGE_SYNC_META = "calorie-snap-sync-meta";
+const APP_VERSION = "4";
+const SYNC_URL = "https://jsonstorage.com";
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"];
 const PIN_PATTERN = /^\d{4,8}$/;
@@ -24,6 +28,10 @@ const els = {
   lockSubmit: document.getElementById("lockSubmit"),
   userPick: document.getElementById("userPick"),
   backToUsersBtn: document.getElementById("backToUsersBtn"),
+  showJoinBtn: document.getElementById("showJoinBtn"),
+  joinForm: document.getElementById("joinForm"),
+  syncCodeInput: document.getElementById("syncCodeInput"),
+  cancelJoinBtn: document.getElementById("cancelJoinBtn"),
   appRoot: document.getElementById("appRoot"),
   userEyebrow: document.getElementById("userEyebrow"),
   todayTotal: document.getElementById("todayTotal"),
@@ -66,7 +74,17 @@ const els = {
   lockAppBtn: document.getElementById("lockAppBtn"),
   removeUserBtn: document.getElementById("removeUserBtn"),
   clearDataBtn: document.getElementById("clearDataBtn"),
+  syncStatus: document.getElementById("syncStatus"),
+  shareLinkInput: document.getElementById("shareLinkInput"),
+  copyShareBtn: document.getElementById("copyShareBtn"),
+  syncNowBtn: document.getElementById("syncNowBtn"),
   toast: document.getElementById("toast"),
+};
+
+const syncState = {
+  timer: null,
+  running: false,
+  queued: false,
 };
 
 const state = {
@@ -145,6 +163,8 @@ function readUsers() {
 
 function saveUsers(users) {
   localStorage.setItem(STORAGE_USERS, JSON.stringify(users));
+  touchSyncMeta();
+  queueSync();
 }
 
 function currentUser() {
@@ -258,11 +278,20 @@ async function saveVault() {
   state.meals = pruneMeals(state.meals).sort(
     (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
   );
+  const thumbs = readJson("calorie-snap-thumbs", {});
+  for (const meal of state.meals) {
+    if (meal.thumb) thumbs[meal.id] = meal.thumb;
+  }
+  localStorage.setItem("calorie-snap-thumbs", JSON.stringify(thumbs));
   const payload = await encryptJson(state.vaultKey, {
-    meals: state.meals,
+    meals: state.meals.map((meal) => ({ ...meal, thumb: "" })),
     apiKey: state.apiKey,
   });
   localStorage.setItem(vaultKeyFor(state.userId), JSON.stringify(payload));
+  const meta = readJson(STORAGE_SYNC_META, {});
+  meta.vaults = meta.vaults || {};
+  meta.vaults[state.userId] = new Date().toISOString();
+  localStorage.setItem(STORAGE_SYNC_META, JSON.stringify(meta));
 }
 
 async function loadVault() {
@@ -273,7 +302,10 @@ async function loadVault() {
     return;
   }
   const vault = await decryptJson(state.vaultKey, payload);
-  state.meals = Array.isArray(vault.meals) ? vault.meals : [];
+  const thumbs = readJson("calorie-snap-thumbs", {});
+  state.meals = Array.isArray(vault.meals)
+    ? vault.meals.map((meal) => ({ ...meal, thumb: meal.thumb || thumbs[meal.id] || "" }))
+    : [];
   state.apiKey = String(vault.apiKey || "").trim();
 }
 
@@ -287,6 +319,7 @@ async function makeUserRecord(name, pin, vaultKey) {
     salt: bytesToB64(salt),
     wrappedKey: await encryptBytes(pinKey, raw),
     verifier: await encryptJson(vaultKey, { ok: true }),
+    updatedAt: new Date().toISOString(),
   };
 }
 
@@ -332,6 +365,7 @@ function caloriesOn(day, meals = state.meals) {
 
 async function persist() {
   await saveVault();
+  queueSync();
 }
 
 function renderUserLists() {
@@ -455,6 +489,8 @@ function setLockMode(mode) {
   els.lockSubmit.textContent = creating ? "Save profile and continue" : "Unlock";
   els.backToUsersBtn.hidden = !unlocking || readUsers().length < 2;
   els.lockForm.dataset.mode = mode;
+  els.joinForm.hidden = true;
+  els.showJoinBtn.hidden = false;
   showLockError("");
   els.nameInput.value = "";
   els.pinInput.value = "";
@@ -931,6 +967,7 @@ els.addUserForm.addEventListener("submit", async (event) => {
   els.newUserNameInput.value = "";
   els.newUserPinInput.value = "";
   renderUserLists();
+  queueSync();
   toast(`${name} can now unlock with their PIN`);
 });
 
@@ -995,18 +1032,359 @@ els.clearDataBtn.addEventListener("click", async () => {
   toast("Meals erased");
 });
 
+function touchSyncMeta() {
+  const meta = readJson(STORAGE_SYNC_META, {});
+  meta.updatedAt = new Date().toISOString();
+  localStorage.setItem(STORAGE_SYNC_META, JSON.stringify(meta));
+}
+
+function readSyncCreds() {
+  return readJson(STORAGE_SYNC, null);
+}
+
+function saveSyncCreds(creds) {
+  localStorage.setItem(STORAGE_SYNC, JSON.stringify(creds));
+}
+
+function parseSyncCode(value) {
+  const raw = String(value || "").trim();
+  const fromLink = raw.includes("#sync=") ? decodeURIComponent(raw.split("#sync=")[1] || "") : raw;
+  const [id, key] = fromLink.split(".");
+  if (!id || !key) return null;
+  return { id: id.trim(), key: key.trim() };
+}
+
+function syncCodeFromCreds(creds) {
+  return `${creds.id}.${creds.key}`;
+}
+
+function shareLinkFromCreds(creds) {
+  return `${location.origin}${location.pathname}#sync=${encodeURIComponent(syncCodeFromCreds(creds))}`;
+}
+
+function setSyncStatus(message) {
+  if (els.syncStatus) els.syncStatus.textContent = message;
+}
+
+function refreshShareFields() {
+  const creds = readSyncCreds();
+  if (!creds || !els.shareLinkInput) return;
+  els.shareLinkInput.value = shareLinkFromCreds(creds);
+}
+
+async function householdCryptoKey(creds) {
+  const salt = new TextEncoder().encode(creds.id.padEnd(16, "0").slice(0, 16));
+  return derivePinKey(creds.key, salt);
+}
+
+function localHouseholdSnapshot() {
+  const meta = readJson(STORAGE_SYNC_META, {});
+  const vaults = {};
+  for (const user of readUsers()) {
+    const payload = readJson(vaultKeyFor(user.id), null);
+    if (!payload) continue;
+    vaults[user.id] = {
+      updatedAt: meta.vaults?.[user.id] || meta.updatedAt || new Date().toISOString(),
+      payload,
+    };
+  }
+  return {
+    v: 1,
+    updatedAt: meta.updatedAt || new Date().toISOString(),
+    users: readUsers(),
+    vaults,
+  };
+}
+
+function applyHouseholdSnapshot(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.users)) return;
+  localStorage.setItem(STORAGE_USERS, JSON.stringify(snapshot.users));
+  const meta = readJson(STORAGE_SYNC_META, { vaults: {} });
+  meta.updatedAt = snapshot.updatedAt || meta.updatedAt;
+  meta.vaults = meta.vaults || {};
+  for (const [userId, vault] of Object.entries(snapshot.vaults || {})) {
+    if (!vault?.payload) continue;
+    localStorage.setItem(vaultKeyFor(userId), JSON.stringify(vault.payload));
+    meta.vaults[userId] = vault.updatedAt || snapshot.updatedAt;
+  }
+  localStorage.setItem(STORAGE_SYNC_META, JSON.stringify(meta));
+}
+
+function mergeHousehold(localSnap, remoteSnap) {
+  if (!remoteSnap) return localSnap;
+  if (!localSnap?.users?.length) return remoteSnap;
+
+  const usersById = new Map();
+  for (const user of [...(remoteSnap.users || []), ...(localSnap.users || [])]) {
+    const existing = usersById.get(user.id);
+    if (!existing || String(user.updatedAt || "") >= String(existing.updatedAt || "")) {
+      usersById.set(user.id, user);
+    }
+  }
+
+  const vaults = { ...(remoteSnap.vaults || {}) };
+  for (const [userId, localVault] of Object.entries(localSnap.vaults || {})) {
+    const remoteVault = vaults[userId];
+    if (!remoteVault || String(localVault.updatedAt || "") >= String(remoteVault.updatedAt || "")) {
+      vaults[userId] = localVault;
+    }
+  }
+
+  const updatedAt =
+    String(localSnap.updatedAt || "") >= String(remoteSnap.updatedAt || "")
+      ? localSnap.updatedAt
+      : remoteSnap.updatedAt;
+
+  return {
+    v: 1,
+    updatedAt,
+    users: [...usersById.values()],
+    vaults,
+  };
+}
+
+async function encryptHousehold(creds, snapshot) {
+  const key = await householdCryptoKey(creds);
+  return encryptJson(key, snapshot);
+}
+
+async function decryptHousehold(creds, payload) {
+  const key = await householdCryptoKey(creds);
+  return decryptJson(key, payload);
+}
+
+async function createHouseholdBin(snapshot) {
+  const credsPreview = { id: "pending-household", key: bytesToB64(crypto.getRandomValues(new Uint8Array(18))) };
+  const encrypted = await encryptHousehold(credsPreview, snapshot);
+  const response = await fetch(SYNC_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(encrypted),
+  });
+  const created = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(created.error || "Could not start sync.");
+  const creds = { id: created.id, key: created.key };
+  saveSyncCreds(creds);
+  const finalEncrypted = await encryptHousehold(creds, snapshot);
+  const put = await fetch(`${SYNC_URL}/${creds.id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Bin-Key": creds.key },
+    body: JSON.stringify(finalEncrypted),
+  });
+  if (!put.ok) throw new Error("Could not save the first sync copy.");
+  refreshShareFields();
+  return creds;
+}
+
+async function downloadHousehold(creds) {
+  const response = await fetch(`${SYNC_URL}/${creds.id}`, { cache: "no-store" });
+  if (response.status === 404) throw new Error("That sync code was not found.");
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload) throw new Error("Could not download the synced log.");
+  return decryptHousehold(creds, payload);
+}
+
+async function uploadHousehold(creds, snapshot) {
+  const encrypted = await encryptHousehold(creds, snapshot);
+  const body = JSON.stringify(encrypted);
+  if (body.length > 95000) {
+    throw new Error("The synced log is too large. Delete older meals and try again.");
+  }
+  const response = await fetch(`${SYNC_URL}/${creds.id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-Bin-Key": creds.key },
+    body,
+  });
+  if (!response.ok) throw new Error("Could not upload the latest meals.");
+}
+
+async function ensureHousehold() {
+  let creds = readSyncCreds();
+  if (creds) return creds;
+  if (!readUsers().length) return null;
+  setSyncStatus("Starting sync for this household…");
+  creds = await createHouseholdBin(localHouseholdSnapshot());
+  setSyncStatus("Sync is on. Copy the share link to use another device.");
+  return creds;
+}
+
+async function syncNow({ quiet = false } = {}) {
+  if (syncState.running) {
+    syncState.queued = true;
+    return;
+  }
+  syncState.running = true;
+  try {
+    const joinedFromHash = parseSyncCode(new URLSearchParams(location.hash.replace(/^#/, "")).get("sync") || "");
+    if (joinedFromHash && !readSyncCreds()) {
+      saveSyncCreds(joinedFromHash);
+    }
+
+    let creds = readSyncCreds();
+    if (!creds && readUsers().length) creds = await ensureHousehold();
+    if (!creds) {
+      setSyncStatus("Create a profile or join with a sync code to share this log across devices.");
+      return;
+    }
+
+    if (!quiet) setSyncStatus("Syncing…");
+    let remote = null;
+    try {
+      remote = await downloadHousehold(creds);
+    } catch (error) {
+      if (!readUsers().length) throw error;
+    }
+
+    const merged = mergeHousehold(localHouseholdSnapshot(), remote);
+    applyHouseholdSnapshot(merged);
+    await uploadHousehold(creds, localHouseholdSnapshot());
+    refreshShareFields();
+    setSyncStatus(`Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+
+    if (state.unlocked && state.userId) {
+      await loadVault();
+      await render();
+    } else if (readUsers().length && !els.lockScreen.hidden) {
+      const users = readUsers();
+      if (users.length > 1 && els.lockForm.dataset.mode !== "unlock") setLockMode("pick");
+      else renderUserLists();
+    }
+  } catch (error) {
+    setSyncStatus(error.message || "Sync failed. Meals are still saved on this device.");
+    if (!quiet) toast(error.message || "Sync failed");
+  } finally {
+    syncState.running = false;
+    if (syncState.queued) {
+      syncState.queued = false;
+      queueSync();
+    }
+  }
+}
+
+function queueSync() {
+  clearTimeout(syncState.timer);
+  syncState.timer = setTimeout(() => {
+    syncNow({ quiet: true });
+  }, 500);
+}
+
+async function joinWithCode(code) {
+  const creds = parseSyncCode(code);
+  if (!creds) throw new Error("That sync code does not look right.");
+  setSyncStatus("Joining household…");
+  const remote = await downloadHousehold(creds);
+  saveSyncCreds(creds);
+  applyHouseholdSnapshot(remote);
+  history.replaceState(null, "", `${location.pathname}${location.search}`);
+  refreshShareFields();
+  setSyncStatus("This device is synced.");
+}
+
+async function refreshAppIfNeeded() {
+  try {
+    const response = await fetch(`./version.json?ts=${Date.now()}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.version && data.version !== APP_VERSION) location.reload();
+  } catch {
+    // Stay on the current version while offline.
+  }
+}
+
+els.showJoinBtn.addEventListener("click", () => {
+  els.joinForm.hidden = false;
+  els.showJoinBtn.hidden = true;
+  els.lockForm.hidden = true;
+  els.userPick.hidden = true;
+  els.syncCodeInput.focus();
+});
+
+els.cancelJoinBtn.addEventListener("click", () => {
+  els.joinForm.hidden = true;
+  els.showJoinBtn.hidden = false;
+  const users = readUsers();
+  if (!users.length) setLockMode("create");
+  else if (users.length === 1) {
+    state.selectedUserId = users[0].id;
+    setLockMode("unlock");
+  } else setLockMode("pick");
+});
+
+els.joinForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await joinWithCode(els.syncCodeInput.value);
+    const users = readUsers();
+    els.joinForm.hidden = true;
+    els.showJoinBtn.hidden = false;
+    if (!users.length) showLock("create");
+    else if (users.length === 1) {
+      state.selectedUserId = users[0].id;
+      showLock("unlock");
+    } else showLock("pick");
+    toast("Household synced to this device");
+  } catch (error) {
+    showLockError(error.message || "Could not join with that code.");
+    toast(error.message || "Could not join with that code.");
+  }
+});
+
+els.copyShareBtn.addEventListener("click", async () => {
+  const creds = readSyncCreds() || (await ensureHousehold());
+  if (!creds) {
+    toast("Sync is not ready yet");
+    return;
+  }
+  const link = shareLinkFromCreds(creds);
+  els.shareLinkInput.value = link;
+  try {
+    await navigator.clipboard.writeText(link);
+    toast("Share link copied");
+  } catch {
+    els.shareLinkInput.select();
+    toast("Copy the share link from the box");
+  }
+});
+
+els.syncNowBtn.addEventListener("click", () => {
+  syncNow();
+});
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && state.unlocked) render();
+  if (document.visibilityState !== "visible") return;
+  refreshAppIfNeeded();
+  syncNow({ quiet: true });
+  if (state.unlocked) render();
 });
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("./sw.js").then((registration) => {
+      registration.update().catch(() => {});
+    }).catch(() => {});
   });
 }
 
 async function boot() {
+  await refreshAppIfNeeded();
   migrateLegacyAuth();
+
+  const hashCode = new URLSearchParams(location.hash.replace(/^#/, "")).get("sync");
+  if (hashCode) {
+    try {
+      await joinWithCode(hashCode);
+    } catch (error) {
+      toast(error.message || "Could not sync from that link");
+    }
+  } else {
+    await syncNow({ quiet: true });
+  }
+
+  setInterval(() => {
+    refreshAppIfNeeded();
+    syncNow({ quiet: true });
+  }, 20000);
+
   if (await unlockRemembered()) return;
   const users = readUsers();
   if (!users.length) {

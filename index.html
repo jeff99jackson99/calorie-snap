@@ -38,6 +38,15 @@
           <button class="btn btn--primary" id="lockSubmit" type="submit">Save profile and continue</button>
           <button class="btn btn--ghost" id="backToUsersBtn" type="button" hidden>Back to people</button>
         </form>
+        <button class="btn btn--ghost" id="showJoinBtn" type="button">Already set up on another device</button>
+        <form id="joinForm" class="form" hidden>
+          <label class="field">
+            <span>Sync code</span>
+            <input id="syncCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="Paste the code from Settings" />
+          </label>
+          <button class="btn btn--primary" type="submit">Join and sync</button>
+          <button class="btn btn--ghost" id="cancelJoinBtn" type="button">Cancel</button>
+        </form>
       </div>
     </div>
 
@@ -143,6 +152,16 @@
             <button class="btn" id="testKeyBtn" type="button">Test key</button>
           </div>
         </form>
+        <div class="settings-block">
+          <h3>Sync</h3>
+          <p class="hint" id="syncStatus">Meals sync across your computer, phone, and any device that opens this app.</p>
+          <label class="field">
+            <span>Share link</span>
+            <input id="shareLinkInput" type="text" readonly />
+          </label>
+          <button class="btn" id="copyShareBtn" type="button">Copy share link</button>
+          <button class="btn" id="syncNowBtn" type="button">Sync now</button>
+        </div>
         <div class="settings-block">
           <h3>Home screen</h3>
           <p class="hint">On iPhone: open this page in Safari, tap Share, then Add to Home Screen. Keep Open as Web App on.</p>
