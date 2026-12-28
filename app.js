@@ -7,7 +7,10 @@ const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
 const STORAGE_SYNC = "calorie-snap-sync";
 const STORAGE_SYNC_META = "calorie-snap-sync-meta";
-const APP_VERSION = "4";
+const APP_VERSION = "6";
+const TARGET_MIN = 1500;
+const TARGET_MAX = 2500;
+const TARGET_DEFAULT = 1500;
 const SYNC_URL = "https://jsonstorage.com";
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash"];
@@ -34,6 +37,10 @@ const els = {
   cancelJoinBtn: document.getElementById("cancelJoinBtn"),
   appRoot: document.getElementById("appRoot"),
   userEyebrow: document.getElementById("userEyebrow"),
+  targetValue: document.getElementById("targetValue"),
+  targetSlider: document.getElementById("targetSlider"),
+  targetFill: document.getElementById("targetFill"),
+  targetMeta: document.getElementById("targetMeta"),
   todayTotal: document.getElementById("todayTotal"),
   todayMeals: document.getElementById("todayMeals"),
   weekTotal: document.getElementById("weekTotal"),
@@ -91,6 +98,7 @@ const state = {
   meals: [],
   draft: null,
   apiKey: "",
+  targetCal: 1500,
   vaultKey: null,
   unlocked: false,
   userId: null,
@@ -286,6 +294,7 @@ async function saveVault() {
   const payload = await encryptJson(state.vaultKey, {
     meals: state.meals.map((meal) => ({ ...meal, thumb: "" })),
     apiKey: state.apiKey,
+    targetCal: clampTarget(state.targetCal),
   });
   localStorage.setItem(vaultKeyFor(state.userId), JSON.stringify(payload));
   const meta = readJson(STORAGE_SYNC_META, {});
@@ -299,6 +308,7 @@ async function loadVault() {
   if (!payload || !state.vaultKey) {
     state.meals = [];
     state.apiKey = "";
+    state.targetCal = TARGET_DEFAULT;
     return;
   }
   const vault = await decryptJson(state.vaultKey, payload);
@@ -307,6 +317,13 @@ async function loadVault() {
     ? vault.meals.map((meal) => ({ ...meal, thumb: meal.thumb || thumbs[meal.id] || "" }))
     : [];
   state.apiKey = String(vault.apiKey || "").trim();
+  state.targetCal = clampTarget(vault.targetCal);
+}
+
+function clampTarget(value) {
+  const amount = Math.round(Number(value) || TARGET_DEFAULT);
+  const stepped = Math.round(amount / 50) * 50;
+  return Math.min(TARGET_MAX, Math.max(TARGET_MIN, stepped));
 }
 
 async function makeUserRecord(name, pin, vaultKey) {
@@ -398,6 +415,15 @@ async function render() {
   const todayMeals = state.meals.filter((meal) => sameDay(meal.createdAt, today));
   const todayCals = todayMeals.reduce((sum, meal) => sum + Number(meal.calories || 0), 0);
   const weekCals = state.meals.reduce((sum, meal) => sum + Number(meal.calories || 0), 0);
+
+  const target = clampTarget(state.targetCal);
+  const weekTarget = target * 7;
+  const todayPct = Math.min(100, Math.round((todayCals / target) * 100));
+  els.targetValue.textContent = String(target);
+  els.targetSlider.value = String(target);
+  els.targetFill.style.width = `${todayPct}%`;
+  els.targetFill.classList.toggle("target__fill--over", todayCals > target);
+  els.targetMeta.textContent = `${Math.round(todayCals)} of ${target} today · ${Math.round(weekCals)} of ${weekTarget} this week`;
 
   els.todayTotal.textContent = String(Math.round(todayCals));
   els.todayMeals.textContent = `${todayMeals.length} meal${todayMeals.length === 1 ? "" : "s"}`;
@@ -503,6 +529,7 @@ function showLock(mode) {
   state.vaultKey = null;
   state.meals = [];
   state.apiKey = "";
+  state.targetCal = TARGET_DEFAULT;
   state.userId = null;
   if (mode !== "unlock") state.selectedUserId = null;
   els.appRoot.hidden = true;
@@ -871,6 +898,11 @@ els.mealList.addEventListener("click", async (event) => {
   state.meals = state.meals.filter((meal) => meal.id !== id);
   await render();
   toast("Meal deleted");
+});
+
+els.targetSlider.addEventListener("input", async () => {
+  state.targetCal = clampTarget(els.targetSlider.value);
+  await render();
 });
 
 els.settingsBtn.addEventListener("click", () => {
@@ -1359,7 +1391,7 @@ document.addEventListener("visibilitychange", () => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js").then((registration) => {
+    navigator.serviceWorker.register("./sw.js?v=6", { updateViaCache: "none" }).then((registration) => {
       registration.update().catch(() => {});
     }).catch(() => {});
   });

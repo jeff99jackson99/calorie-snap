@@ -1,14 +1,8 @@
-const CACHE = "calorie-snap-v4";
+const CACHE = "calorie-snap-v6";
 const ASSETS = [
-  "./",
-  "./index.html",
-  "./styles.css",
-  "./app.js",
-  "./manifest.webmanifest",
   "./icons/icon-180.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./version.json",
 ];
 
 self.addEventListener("install", (event) => {
@@ -32,11 +26,14 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  const freshRequest = new Request(request, { cache: "no-store" });
   event.respondWith(
-    fetch(request, { cache: "no-store" })
+    fetch(freshRequest)
       .then((response) => {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(request, copy));
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE).then((cache) => cache.put(request, copy));
+        }
         return response;
       })
       .catch(() => caches.match(request).then((cached) => cached || caches.match("./index.html")))
