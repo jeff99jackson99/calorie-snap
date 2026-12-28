@@ -11,7 +11,7 @@ Live app: https://jeff99jackson99.github.io/calorie-snap/
 1. Open the GitHub Pages link in Safari.
 2. Tap Share → Add to Home Screen.
 3. Create your name and a 4 to 8 digit PIN. You only need to enter it once on that phone.
-4. Open Settings in the app and paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The key stays saved after that.
+4. Open Settings in the app and paste a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey). The key stays saved for every person.
 5. To add family, open Settings, enter their name and PIN, then tap **Add person**.
 6. Set the daily calorie target at the top. It starts at 1500 and can go up to 2500. Each time you open the app, it checks for the latest version.
 7. Tap **Snap meal**, take a photo, check the estimate, and save.

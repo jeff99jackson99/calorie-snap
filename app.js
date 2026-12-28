@@ -7,7 +7,7 @@ const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
 const STORAGE_SYNC = "calorie-snap-sync";
 const STORAGE_SYNC_META = "calorie-snap-sync-meta";
-const APP_VERSION = "8";
+const APP_VERSION = "9";
 const TARGET_MIN = 1500;
 const TARGET_MAX = 2500;
 const TARGET_DEFAULT = 1500;
@@ -97,6 +97,7 @@ const syncState = {
   timer: null,
   running: false,
   queued: false,
+  retryAt: 0,
 };
 
 const state = {
@@ -405,8 +406,8 @@ function renderApiKeySettings(replacing = false) {
   const saved = Boolean(getApiKey());
   const showField = !saved || replacing;
   els.apiKeyStatus.textContent = saved
-    ? "Gemini key is saved. You will not be asked for it again."
-    : "Paste the Gemini key once. After that it stays saved.";
+    ? "Gemini key is saved for every person. You will not be asked for it again."
+    : "Paste the Gemini key once. It stays saved for every person.";
   els.apiKeyField.hidden = !showField;
   els.apiKeyHelp.hidden = !showField;
   els.saveKeyBtn.hidden = !showField;
@@ -449,7 +450,6 @@ function renderUserLists() {
 
 async function render() {
   if (!state.unlocked) return;
-  await persist();
   const user = currentUser();
   els.userEyebrow.textContent = user ? `${user.name} · last 7 days` : "Last 7 days";
   const today = new Date();
@@ -928,6 +928,7 @@ els.reviewForm.addEventListener("submit", async (event) => {
     source: state.draft?.source || "manual",
   });
   resetReview();
+  await persist();
   await render();
   toast("Meal saved");
 });
@@ -937,6 +938,7 @@ els.mealList.addEventListener("click", async (event) => {
   if (!button) return;
   const id = button.getAttribute("data-delete");
   state.meals = state.meals.filter((meal) => meal.id !== id);
+  await persist();
   await render();
   toast("Meal deleted");
 });
@@ -946,8 +948,15 @@ els.targetSlider.addEventListener("input", async () => {
   await render();
 });
 
+els.targetSlider.addEventListener("change", async () => {
+  state.targetCal = clampTarget(els.targetSlider.value);
+  await persist();
+  await render();
+});
+
 els.settingsBtn.addEventListener("click", () => {
   renderApiKeySettings(false);
+  refreshShareFields();
   els.newPinInput.value = "";
   els.newUserNameInput.value = "";
   els.newUserPinInput.value = "";
@@ -1056,7 +1065,7 @@ els.addUserForm.addEventListener("submit", async (event) => {
   state.userId = user.id;
   state.vaultKey = vaultKey;
   state.meals = [];
-  state.apiKey = previousApiKey;
+  state.apiKey = previousApiKey || readStoredGeminiKey();
   await saveVault();
   state.userId = previousUserId;
   state.vaultKey = previousVaultKey;
@@ -1310,7 +1319,29 @@ async function uploadHousehold(creds, snapshot) {
     headers: { "Content-Type": "application/json", "X-Bin-Key": creds.key },
     body,
   });
+  if (response.status === 429) {
+    syncState.retryAt = Date.now() + 60000;
+    throw new Error("Sync is waiting a minute, then meals will upload.");
+  }
   if (!response.ok) throw new Error("Could not upload the latest meals.");
+}
+
+function householdChanged(localSnap, remoteSnap) {
+  if (!remoteSnap) return true;
+  if (String(localSnap.geminiKey || "") !== String(remoteSnap.geminiKey || "")) return true;
+  const localUsers = (localSnap.users || []).map((user) => user.id).sort().join(",");
+  const remoteUsers = (remoteSnap.users || []).map((user) => user.id).sort().join(",");
+  if (localUsers !== remoteUsers) return true;
+  const ids = new Set([
+    ...Object.keys(localSnap.vaults || {}),
+    ...Object.keys(remoteSnap.vaults || {}),
+  ]);
+  for (const id of ids) {
+    const localPayload = JSON.stringify(localSnap.vaults?.[id]?.payload || null);
+    const remotePayload = JSON.stringify(remoteSnap.vaults?.[id]?.payload || null);
+    if (localPayload !== remotePayload) return true;
+  }
+  return false;
 }
 
 async function ensureHousehold() {
@@ -1352,7 +1383,13 @@ async function syncNow({ quiet = false } = {}) {
 
     const merged = mergeHousehold(localHouseholdSnapshot(), remote);
     applyHouseholdSnapshot(merged);
-    await uploadHousehold(creds, localHouseholdSnapshot());
+    const latest = localHouseholdSnapshot();
+    if (householdChanged(latest, remote)) {
+      if (syncState.retryAt && Date.now() < syncState.retryAt) {
+        throw new Error("Sync is waiting a minute, then meals will upload.");
+      }
+      await uploadHousehold(creds, latest);
+    }
     refreshShareFields();
     setSyncStatus(`Synced ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
 
@@ -1478,7 +1515,7 @@ window.addEventListener("pageshow", () => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js?v=8", { updateViaCache: "none" }).then((registration) => {
+    navigator.serviceWorker.register("./sw.js?v=9", { updateViaCache: "none" }).then((registration) => {
       registration.update().catch(() => {});
     }).catch(() => {});
   });
