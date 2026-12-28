@@ -7,7 +7,7 @@ const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
 const STORAGE_SYNC = "calorie-snap-sync";
 const STORAGE_SYNC_META = "calorie-snap-sync-meta";
-const APP_VERSION = "9";
+const APP_VERSION = "10";
 const TARGET_MIN = 1500;
 const TARGET_MAX = 2500;
 const TARGET_DEFAULT = 1500;
@@ -35,6 +35,8 @@ const els = {
   joinForm: document.getElementById("joinForm"),
   syncCodeInput: document.getElementById("syncCodeInput"),
   cancelJoinBtn: document.getElementById("cancelJoinBtn"),
+  connectForm: document.getElementById("connectForm"),
+  connectCodeInput: document.getElementById("connectCodeInput"),
   appRoot: document.getElementById("appRoot"),
   userEyebrow: document.getElementById("userEyebrow"),
   targetValue: document.getElementById("targetValue"),
@@ -541,10 +543,10 @@ function setLockMode(mode) {
       ? "Who is logging?"
       : `Hi ${readUsers().find((user) => user.id === state.selectedUserId)?.name || "there"}`;
   els.lockCopy.textContent = creating
-    ? "Add your name and a 4 to 8 digit PIN. Each person gets a private meal log on this phone."
+    ? "If meals are already saved on your phone, open that log. Create a new profile only on the first device."
     : picking
       ? "Choose a person, then enter their PIN."
-      : "Enter this person’s PIN to open their meal log.";
+      : "Enter this person’s PIN. If this computer does not show the phone meals, connect with the phone share link.";
   els.userPick.hidden = !picking;
   els.lockForm.hidden = picking;
   els.nameField.hidden = !creating;
@@ -1474,10 +1476,28 @@ els.joinForm.addEventListener("submit", async (event) => {
       state.selectedUserId = users[0].id;
       showLock("unlock");
     } else showLock("pick");
-    toast("Household synced to this device");
+    toast("Phone log connected. Enter the same PIN.");
   } catch (error) {
     showLockError(error.message || "Could not join with that code.");
     toast(error.message || "Could not join with that code.");
+  }
+});
+
+els.connectForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await joinWithCode(els.connectCodeInput.value);
+    els.connectCodeInput.value = "";
+    forgetSession();
+    const users = readUsers();
+    if (!users.length) showLock("create");
+    else if (users.length === 1) {
+      state.selectedUserId = users[0].id;
+      showLock("unlock");
+    } else showLock("pick");
+    toast("Phone log connected. Enter the same PIN.");
+  } catch (error) {
+    toast(error.message || "Could not connect to that phone log.");
   }
 });
 
@@ -1515,7 +1535,7 @@ window.addEventListener("pageshow", () => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js?v=9", { updateViaCache: "none" }).then((registration) => {
+    navigator.serviceWorker.register("./sw.js?v=10", { updateViaCache: "none" }).then((registration) => {
       registration.update().catch(() => {});
     }).catch(() => {});
   });

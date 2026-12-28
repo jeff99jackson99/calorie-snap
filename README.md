@@ -18,7 +18,7 @@ Live app: https://jeff99jackson99.github.io/calorie-snap/
 
 Each person has a private meal log. The Gemini key and meal logs stay encrypted. They are not committed to this repository. Use **Switch person** or **Lock app** in Settings before someone else uses the device.
 
-To use the same log on a computer, phone, or another browser, open Settings, copy the share link, and open that link on the other device. After the first sync, the normal app URL keeps refreshing the shared log.
+The PIN opens the log stored on that device. To see meals saved on the phone when you log in on a computer, open Settings on the phone, copy the share link, and paste it on the computer with **Open the log from my phone** or **Connect to phone log**. Then enter the same PIN. After that, the normal app URL keeps refreshing the shared log.
 
 ## Local preview
 

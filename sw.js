@@ -1,4 +1,4 @@
-const CACHE = "calorie-snap-v9";
+const CACHE = "calorie-snap-v10";
 const ASSETS = [
   "./icons/icon-180.png",
   "./icons/icon-192.png",
