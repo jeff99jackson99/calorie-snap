@@ -11,10 +11,10 @@
     <title>Calorie Snap</title>
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
-    <link rel="manifest" href="manifest.webmanifest?v=7" />
-    <link rel="apple-touch-icon" href="icons/icon-180.png?v=7" />
-    <link rel="icon" href="icons/icon-192.png?v=7" />
-    <link rel="stylesheet" href="styles.css?v=7" />
+    <link rel="manifest" href="manifest.webmanifest?v=8" />
+    <link rel="apple-touch-icon" href="icons/icon-180.png?v=8" />
+    <link rel="icon" href="icons/icon-192.png?v=8" />
+    <link rel="stylesheet" href="styles.css?v=8" />
   </head>
   <body>
     <div class="lock" id="lockScreen">
@@ -155,18 +155,20 @@
           Photo estimates use Google Gemini’s free API. Your key stays on this phone and is never saved to GitHub.
         </p>
         <form id="settingsForm" class="form">
-          <label class="field">
+          <p class="hint" id="apiKeyStatus">Paste the Gemini key once. After that it stays saved.</p>
+          <label class="field" id="apiKeyField">
             <span>Gemini API key</span>
             <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from AI Studio" />
           </label>
-          <p class="hint">
+          <p class="hint" id="apiKeyHelp">
             Get a free key at
             <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a>.
             Sign in with Google, create a key, then paste it here.
           </p>
           <div class="form__actions">
-            <button class="btn btn--primary" type="submit">Save key</button>
+            <button class="btn btn--primary" id="saveKeyBtn" type="submit">Save key</button>
             <button class="btn" id="testKeyBtn" type="button">Test key</button>
+            <button class="btn btn--ghost" id="replaceKeyBtn" type="button" hidden>Replace key</button>
           </div>
         </form>
         <div class="settings-block">
@@ -223,6 +225,6 @@
     </div>
 
     <div class="toast" id="toast" hidden role="status"></div>
-    <script src="app.js?v=7"></script>
+    <script src="app.js?v=8"></script>
   </body>
 </html>

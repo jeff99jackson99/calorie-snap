@@ -7,7 +7,7 @@ const STORAGE_USERS = "calorie-snap-users";
 const STORAGE_SESSION = "calorie-snap-session";
 const STORAGE_SYNC = "calorie-snap-sync";
 const STORAGE_SYNC_META = "calorie-snap-sync-meta";
-const APP_VERSION = "7";
+const APP_VERSION = "8";
 const TARGET_MIN = 1500;
 const TARGET_MAX = 2500;
 const TARGET_DEFAULT = 1500;
@@ -68,6 +68,11 @@ const els = {
   settingsSheet: document.getElementById("settingsSheet"),
   settingsForm: document.getElementById("settingsForm"),
   apiKeyInput: document.getElementById("apiKeyInput"),
+  apiKeyStatus: document.getElementById("apiKeyStatus"),
+  apiKeyField: document.getElementById("apiKeyField"),
+  apiKeyHelp: document.getElementById("apiKeyHelp"),
+  saveKeyBtn: document.getElementById("saveKeyBtn"),
+  replaceKeyBtn: document.getElementById("replaceKeyBtn"),
   testKeyBtn: document.getElementById("testKeyBtn"),
   closeSettingsBtn: document.getElementById("closeSettingsBtn"),
   currentUserHint: document.getElementById("currentUserHint"),
@@ -247,10 +252,27 @@ function legacyApiKey() {
 
 function clearLegacyStorage() {
   localStorage.removeItem(STORAGE_MEALS);
-  localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(STORAGE_AUTH);
   localStorage.removeItem(STORAGE_VAULT);
   localStorage.removeItem(STORAGE_REMEMBER);
+}
+
+function readStoredGeminiKey() {
+  return (localStorage.getItem(STORAGE_KEY) || "").trim();
+}
+
+function saveStoredGeminiKey(key) {
+  const value = String(key || "").trim();
+  if (!value) return;
+  localStorage.setItem(STORAGE_KEY, value);
+}
+
+function rememberGeminiKey(key) {
+  const value = String(key || "").trim();
+  if (!value) return readStoredGeminiKey();
+  state.apiKey = value;
+  saveStoredGeminiKey(value);
+  return value;
 }
 
 function pruneMeals(meals) {
@@ -291,9 +313,10 @@ async function saveVault() {
     if (meal.thumb) thumbs[meal.id] = meal.thumb;
   }
   localStorage.setItem("calorie-snap-thumbs", JSON.stringify(thumbs));
+  const apiKey = rememberGeminiKey(state.apiKey || readStoredGeminiKey());
   const payload = await encryptJson(state.vaultKey, {
     meals: state.meals.map((meal) => ({ ...meal, thumb: "" })),
-    apiKey: state.apiKey,
+    apiKey,
     targetCal: clampTarget(state.targetCal),
   });
   localStorage.setItem(vaultKeyFor(state.userId), JSON.stringify(payload));
@@ -307,7 +330,7 @@ async function loadVault() {
   const payload = readJson(vaultKeyFor(state.userId), null);
   if (!payload || !state.vaultKey) {
     state.meals = [];
-    state.apiKey = "";
+    state.apiKey = readStoredGeminiKey();
     state.targetCal = TARGET_DEFAULT;
     return;
   }
@@ -316,8 +339,12 @@ async function loadVault() {
   state.meals = Array.isArray(vault.meals)
     ? vault.meals.map((meal) => ({ ...meal, thumb: meal.thumb || thumbs[meal.id] || "" }))
     : [];
-  state.apiKey = String(vault.apiKey || "").trim();
+  const vaultApiKey = String(vault.apiKey || "").trim();
+  const storedApiKey = readStoredGeminiKey();
+  state.apiKey = storedApiKey || vaultApiKey;
+  if (state.apiKey) saveStoredGeminiKey(state.apiKey);
   state.targetCal = clampTarget(vault.targetCal);
+  if (state.apiKey && state.apiKey !== vaultApiKey) await saveVault();
 }
 
 function clampTarget(value) {
@@ -371,7 +398,21 @@ function forgetSession() {
 }
 
 function getApiKey() {
-  return state.apiKey.trim();
+  return rememberGeminiKey(state.apiKey || readStoredGeminiKey());
+}
+
+function renderApiKeySettings(replacing = false) {
+  const saved = Boolean(getApiKey());
+  const showField = !saved || replacing;
+  els.apiKeyStatus.textContent = saved
+    ? "Gemini key is saved. You will not be asked for it again."
+    : "Paste the Gemini key once. After that it stays saved.";
+  els.apiKeyField.hidden = !showField;
+  els.apiKeyHelp.hidden = !showField;
+  els.saveKeyBtn.hidden = !showField;
+  els.testKeyBtn.hidden = !showField;
+  els.replaceKeyBtn.hidden = !saved || replacing;
+  els.apiKeyInput.value = showField && replacing ? "" : getApiKey();
 }
 
 function caloriesOn(day, meals = state.meals) {
@@ -528,7 +569,7 @@ function showLock(mode) {
   state.unlocked = false;
   state.vaultKey = null;
   state.meals = [];
-  state.apiKey = "";
+  state.apiKey = readStoredGeminiKey();
   state.targetCal = TARGET_DEFAULT;
   state.userId = null;
   if (mode !== "unlock") state.selectedUserId = null;
@@ -547,7 +588,6 @@ async function enterApp() {
   els.appRoot.hidden = false;
   await loadVault();
   await render();
-  if (!getApiKey()) toast("Add a free Gemini key in Settings to estimate photos");
 }
 
 async function setupFirstUser(name, pin) {
@@ -557,7 +597,8 @@ async function setupFirstUser(name, pin) {
   state.userId = user.id;
   state.vaultKey = vaultKey;
   state.meals = pruneMeals(legacyMeals());
-  state.apiKey = legacyApiKey();
+  state.apiKey = legacyApiKey() || readStoredGeminiKey();
+  if (state.apiKey) saveStoredGeminiKey(state.apiKey);
   await saveVault();
   clearLegacyStorage();
   rememberSession(user.id, await exportVaultKey(vaultKey));
@@ -765,7 +806,7 @@ async function handlePhoto(file) {
           name: "Meal",
           calories: 0,
           items: [],
-          notes: "No Gemini key yet. Enter calories yourself, or add a key in Settings for photo estimates.",
+          notes: "Enter the calories yourself. A Gemini key can be saved once in Settings for photo estimates.",
         },
       });
       state.draft.thumb = thumb;
@@ -906,20 +947,45 @@ els.targetSlider.addEventListener("input", async () => {
 });
 
 els.settingsBtn.addEventListener("click", () => {
-  els.apiKeyInput.value = getApiKey();
+  renderApiKeySettings(false);
   els.newPinInput.value = "";
   els.newUserNameInput.value = "";
   els.newUserPinInput.value = "";
   renderUserLists();
   openSheet(els.settingsSheet);
 });
+
+els.replaceKeyBtn.addEventListener("click", () => {
+  renderApiKeySettings(true);
+  els.apiKeyInput.focus();
+});
+
+els.apiKeyInput.addEventListener("change", async () => {
+  const typed = els.apiKeyInput.value.trim();
+  if (!typed) return;
+  rememberGeminiKey(typed);
+  if (state.unlocked) await persist();
+  renderApiKeySettings(false);
+  toast("Gemini key saved");
+});
 els.closeSettingsBtn.addEventListener("click", () => closeSheet(els.settingsSheet));
 
 els.settingsForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  state.apiKey = els.apiKeyInput.value.trim();
+  const typed = els.apiKeyInput.value.trim();
+  if (!typed && getApiKey()) {
+    renderApiKeySettings(false);
+    toast("Gemini key stays saved");
+    return;
+  }
+  if (!typed) {
+    toast("Paste a Gemini API key first");
+    return;
+  }
+  rememberGeminiKey(typed);
   await persist();
-  toast(state.apiKey ? "API key saved for this person" : "API key removed");
+  renderApiKeySettings(false);
+  toast("Gemini key saved");
 });
 
 els.testKeyBtn.addEventListener("click", async () => {
@@ -945,9 +1011,10 @@ els.testKeyBtn.addEventListener("click", async () => {
     );
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload?.error?.message || "Key test failed");
-    state.apiKey = key;
+    rememberGeminiKey(key);
     await persist();
-    toast("Gemini key works");
+    renderApiKeySettings(false);
+    toast("Gemini key works and is saved");
   } catch (error) {
     toast(error.message || "Could not test that key");
   } finally {
@@ -1125,6 +1192,7 @@ function localHouseholdSnapshot() {
     updatedAt: meta.updatedAt || new Date().toISOString(),
     users: readUsers(),
     vaults,
+    geminiKey: readStoredGeminiKey(),
   };
 }
 
@@ -1140,11 +1208,17 @@ function applyHouseholdSnapshot(snapshot) {
     meta.vaults[userId] = vault.updatedAt || snapshot.updatedAt;
   }
   localStorage.setItem(STORAGE_SYNC_META, JSON.stringify(meta));
+  if (snapshot.geminiKey) saveStoredGeminiKey(snapshot.geminiKey);
 }
 
 function mergeHousehold(localSnap, remoteSnap) {
   if (!remoteSnap) return localSnap;
-  if (!localSnap?.users?.length) return remoteSnap;
+  if (!localSnap?.users?.length) {
+    return {
+      ...remoteSnap,
+      geminiKey: String(remoteSnap.geminiKey || localSnap?.geminiKey || readStoredGeminiKey()).trim(),
+    };
+  }
 
   const usersById = new Map();
   for (const user of [...(remoteSnap.users || []), ...(localSnap.users || [])]) {
@@ -1167,11 +1241,20 @@ function mergeHousehold(localSnap, remoteSnap) {
       ? localSnap.updatedAt
       : remoteSnap.updatedAt;
 
+  const localKey = String(localSnap.geminiKey || "").trim();
+  const remoteKey = String(remoteSnap.geminiKey || "").trim();
+  let geminiKey = localKey || remoteKey;
+  if (localKey && remoteKey && localKey !== remoteKey) {
+    geminiKey =
+      String(localSnap.updatedAt || "") >= String(remoteSnap.updatedAt || "") ? localKey : remoteKey;
+  }
+
   return {
     v: 1,
     updatedAt,
     users: [...usersById.values()],
     vaults,
+    geminiKey,
   };
 }
 
@@ -1395,7 +1478,7 @@ window.addEventListener("pageshow", () => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./sw.js?v=7", { updateViaCache: "none" }).then((registration) => {
+    navigator.serviceWorker.register("./sw.js?v=8", { updateViaCache: "none" }).then((registration) => {
       registration.update().catch(() => {});
     }).catch(() => {});
   });
