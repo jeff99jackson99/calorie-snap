@@ -4,6 +4,8 @@ Phone web app for snapping a meal photo, estimating calories with Google Gemini,
 
 Meal data stays on the phone. Anything older than a week is deleted automatically so storage stays small.
 
+Live app: https://jeff99jackson99.github.io/calorie-snap/
+
 ## Use it
 
 1. Open the GitHub Pages link in Safari.
